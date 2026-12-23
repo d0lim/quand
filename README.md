@@ -90,3 +90,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo run --release -p quand-core --example throughput
 ```
+
+## 라이선스
+
+[MIT](LICENSE). `fetch`로 받은 데이터에는 적용되지 않으며, 각 제공처의 약관을 따른다.
