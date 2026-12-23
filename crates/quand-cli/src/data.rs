@@ -1,6 +1,6 @@
 use anyhow::{Context, bail};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, NaiveTime, Offset, Utc};
-use quand_core::{Bar, Bars, Market};
+use quand_core::{Bar, Bars};
 use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
 
 pub struct Data {
@@ -12,12 +12,6 @@ pub struct Data {
 pub fn read_file(path: &Path) -> anyhow::Result<Data> {
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     read_csv(file).with_context(|| format!("cannot read {}", path.display()))
-}
-
-/// Loads `<dir>/<symbol>.csv` for every symbol.
-pub fn read_market(dir: &Path, symbols: &[&str]) -> anyhow::Result<Market> {
-    let load = |s: &&str| Ok((s.to_string(), read_file(&dir.join(format!("{s}.csv")))?.bars));
-    Ok(Market::new(symbols.iter().map(load).collect::<anyhow::Result<Vec<_>>>()?, 0)?)
 }
 
 /// Columns are found by name, so order and extra columns do not matter.

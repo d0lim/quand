@@ -37,7 +37,7 @@ fn main() {
     }))
     .unwrap();
     let market = Market::new([("A".to_string(), bars)], 0).unwrap();
-    let config = Config { cash: 1e7, costs: Costs::default(), lot: 1.0, start: None };
+    let config = Config { cash: 1e7, costs: Costs::default(), lot: 1.0, start: None, end: None };
     let mut strategy: Box<dyn Strategy> = Box::new(SmaCross(None));
     let mut times: Vec<_> = (0..20)
         .map(|_| {

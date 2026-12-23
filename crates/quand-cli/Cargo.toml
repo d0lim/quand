@@ -17,5 +17,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 clap = { version = "4", features = ["derive"] }
 csv = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Parameters are compared after a trip through a file, so floats must survive it.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 ureq = { version = "3", features = ["json"] }

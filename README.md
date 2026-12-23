@@ -13,6 +13,8 @@ cargo run --release -j4 -p quand-desktop -- --data <폴더>      # us/가 들어
 
 ETF 데이터가 없으면 가짜 데이터를 쓰는 `sma-cross`만 결과가 나온다. 먼저 아래 `fetch`로 받는다. 비용은 오른쪽 위에서 바꾸며, 처음 값은 수수료 0.1%와 배당세 15%다.
 
+비교 기간은 갤러리 왼쪽 위에서 바꾼다. 처음에는 모든 전략이 가능한 2015년 11월부터이고, 더 일찍 시작하면 그때 데이터가 없는 전략은 빠진다.
+
 차트는 스크롤이나 핀치로 확대하고, 끌어서 옮기고, 두 번 눌러 처음으로 돌린다. `Esc`는 갤러리로 돌아간다.
 
 ## 자산배분 전략
@@ -26,6 +28,9 @@ cargo run --release -- allocate --fee 0.001 --dividend-tax 0.15
 
 # 하나만: 매매 내역까지 출력하고, 필요한 ETF만 쓰므로 기간이 더 길어진다
 cargo run --release -- allocate adm
+
+# 기간을 정해서 비교. 그때 데이터가 모자란 전략은 빠진다
+cargo run --release -- allocate --start 2009-01-01 --end 2019-12-31
 ```
 
 비용 값은 예시다. 기본값은 비용 0이니 실제 수수료와 세율로 바꿔서 쓴다. 양도소득세와 환율은 반영하지 않는다.
@@ -58,6 +63,33 @@ cargo run --release -- allocate adm
 
 받은 데이터는 `data/us/`에 저장되고 git에서 제외된다. 토스 데이터는 재배포할 수 없으니 커밋하지 않는다.
 
+## 전략 연구
+
+파라미터를 여러 값으로 돌려 보고, 좋은 값인지 우연인지 가려낸다. `research/<이름>/study.toml`에 시도할 값을 적고 실행한다. [예제](research/adm-lookbacks/study.toml)
+
+```sh
+cargo run --release -- study research/adm-lookbacks
+
+# 하나로 정한 뒤 마지막에 한 번만: 숨겨 둔 기간의 결과를 본다. 숫자는 위 표의 순위
+cargo run --release -- study research/adm-lookbacks --open-holdout 5
+```
+
+- **숨긴 기간**: `holdout` 날짜부터는 계산도 하지 않는다. 한 번 열면 그 연구에서 다른 후보로는 다시 열 수 없다.
+- **구간별 성과**: 그 전 기간을 `folds`개로 나눠 구간마다 연수익률을 보여 준다. 한 구간에서만 좋은 값은 의심한다.
+- **전진 검증(walk-forward)**: 구간마다 그 전까지 1등이던 값을 골랐다면 어땠을지 계산한다. 원래 값보다 나쁘면 순위를 믿을 근거가 없다. 값을 바꿔 타는 비용은 넣지 않는다.
+- **시도 횟수**: 서로 다른 값을 몇 개나 시도했는지 `log.jsonl`에 쌓는다. 많이 시도할수록 1등의 의미는 줄어든다.
+
+전체 결과는 `results.json`에 저장된다. 가격은 들어 있지 않으니 기록과 함께 커밋해도 된다.
+
+| 전략 | 파라미터 (원래 값) |
+|---|---|
+| `baa-aggressive` | `average_months` (12), `offensive_count` (1), `defensive_count` (3) |
+| `vaa-aggressive` | `max_falling` (0), `offensive_count` (1) |
+| `adm` | `lookbacks` ([1, 3, 6]), `bond_lookback` (1) |
+| `dga` | `min_dividend_yield` (1.6), `max_inversion` (0.5), `tips_average_months` (12), `defensive_average_months` (6), `lookbacks` ([1, 3, 6, 9, 12]) |
+
+갤러리와 `allocate`는 숨긴 기간까지 보여 준다. 거기서 본 결과로 후보를 고르면 숨긴 의미가 없다.
+
 ## 단일 종목 전략
 
 ```sh
@@ -75,13 +107,14 @@ CSV 열은 `timestamp,open,high,low,close,volume`이고 `dividend`는 선택이�
 | 경로 | 역할 |
 |---|---|
 | `crates/quand-core` | 엔진: 봉 데이터, 지표, 체결, 잔고, 성과. 외부 의존성 없음 |
-| `crates/quand-cli` | `quand` 명령, 데이터 받기, 전략 모음(`src/strategies/`) |
+| `crates/quand-cli` | `quand` 명령, 데이터 받기, 전략 모음(`src/strategies/`), 연구(`src/study/`) |
 | `crates/quand-desktop` | 데스크톱 앱. 의존성이 커서 `-p quand-desktop`을 붙일 때만 빌드된다 |
+| `research/` | 전략 연구: 시도할 값, 결과, 기록 |
 | `spikes/` | 버릴 수 있는 실험. 워크스페이스에 포함되지 않음 |
 
 ## 전략 추가
 
-- 월말에 비중을 정하는 전략: `strategies/momentum.rs`에 `Rule`을 구현하고 `strategies/mod.rs`의 `Allocation`에 추가한다.
+- 월말에 비중을 정하는 전략: `strategies/momentum.rs`에 `Rule`을 구현하고 `strategies/mod.rs`의 `Allocation`에 추가한다. 구조체의 필드가 곧 `study`의 파라미터이고, `Default`가 원래 값이다.
 - 그 밖의 전략: `Strategy`를 구현하고(`sma_cross.rs` 참고) `StrategyArgs`에 추가한다.
 - 갤러리에 보이려면 `crates/quand-desktop/src/catalog.rs`에 설명과 보여 줄 코드 항목을 추가한다. 코드는 실제 소스에서 뽑아 쓰므로 복사하지 않는다. `Allocation`에 있는데 갤러리에 없으면 테스트가 실패한다.
 

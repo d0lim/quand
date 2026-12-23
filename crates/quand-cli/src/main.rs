@@ -1,8 +1,9 @@
 use anyhow::{Context, ensure};
 use chrono::{DateTime, FixedOffset, NaiveDate, Offset, Utc};
 use clap::{Parser, Subcommand, ValueEnum};
-use quand_cli::strategies::{self, Allocation, AllocationArgs, BuyAndHold, all_symbols};
-use quand_cli::{data, fetch};
+use quand_cli::compare::Library;
+use quand_cli::strategies::{self, Allocation, BuyAndHold, Params, all_symbols};
+use quand_cli::{CASH, data, fetch, study};
 use quand_core::{Config, Costs, Market, Report};
 use std::path::PathBuf;
 
@@ -19,6 +20,19 @@ enum Command {
     Run(RunArgs),
     /// Run asset allocation strategies over fetched ETF data
     Allocate(AllocateArgs),
+    /// Try many parameter values of one strategy, keeping recent years out of sight
+    ///
+    /// Reads <STUDY>/study.toml, writes results.json next to it and adds what
+    /// was tried to log.jsonl.
+    Study {
+        /// Folder with a study.toml
+        study: PathBuf,
+        #[arg(long, default_value = "data/us")]
+        dir: PathBuf,
+        /// Show how variant N did in the held-out years. Do this once, at the very end.
+        #[arg(long, value_name = "N")]
+        open_holdout: Option<usize>,
+    },
     /// Download daily ETF data (needs TOSS_CLIENT_ID and TOSS_CLIENT_SECRET)
     ///
     /// Logging in revokes any other token issued for the same client id.
@@ -32,7 +46,7 @@ enum Command {
 
 #[derive(clap::Args)]
 struct AccountArgs {
-    #[arg(long, default_value_t = 10_000_000.0)]
+    #[arg(long, default_value_t = CASH)]
     cash: f64,
     /// Broker fee per side, as a fraction (0.00015 = 0.015%)
     #[arg(long, default_value_t = 0.0)]
@@ -52,14 +66,14 @@ struct AccountArgs {
 }
 
 impl AccountArgs {
-    fn config(&self, start: Option<i64>) -> Config {
+    fn config(&self, start: Option<i64>, end: Option<i64>) -> Config {
         let costs = Costs {
             fee: self.fee,
             sell_tax: self.sell_tax,
             slippage: self.slippage,
             dividend_tax: self.dividend_tax,
         };
-        Config { cash: self.cash, costs, lot: self.lot, start }
+        Config { cash: self.cash, costs, lot: self.lot, start, end }
     }
 }
 
@@ -81,9 +95,13 @@ struct AllocateArgs {
     strategies: Vec<Allocation>,
     #[arg(long, default_value = "data/us")]
     dir: PathBuf,
-    /// First day to trade; by default as early as 12 months of history allow
+    /// First day to trade; by default as early as 12 months of history allow.
+    /// Strategies that have less by then are left out, unless named
     #[arg(long)]
     start: Option<NaiveDate>,
+    /// Last day to trade; by default the last day of the data
+    #[arg(long)]
+    end: Option<NaiveDate>,
     /// DGA goes defensive below this S&P 500 dividend yield (percent); 0 turns the check off
     #[arg(long, default_value_t = 1.6)]
     dga_min_yield: f64,
@@ -95,6 +113,7 @@ fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Run(args) => run(args),
         Command::Allocate(args) => allocate(args),
+        Command::Study { study, dir, open_holdout } => study::run(&study, &dir, open_holdout),
         Command::Fetch { dir, symbols } if symbols.is_empty() => {
             let all: Vec<String> =
                 all_symbols(Allocation::value_variants()).into_iter().map(String::from).collect();
@@ -109,7 +128,7 @@ fn run(args: RunArgs) -> anyhow::Result<()> {
     let data = data::read_file(&args.data)?;
     let name = args.data.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let market = Market::new([(name, data.bars)], data.offset.local_minus_utc())?;
-    let config = args.account.config(None);
+    let config = args.account.config(None, None);
     let report = quand_core::run(&market, &mut *strategy, config)?;
     print_trades(&market, &report, data.offset);
     println!();
@@ -121,30 +140,31 @@ fn run(args: RunArgs) -> anyhow::Result<()> {
 
 fn allocate(args: AllocateArgs) -> anyhow::Result<()> {
     let chosen = if args.strategies.is_empty() { Allocation::value_variants() } else { &args.strategies };
-    // One market for all of them, so that they are compared over the same days.
-    let market = data::read_market(&args.dir, &all_symbols(chosen))?;
-    let earliest = market.warmed_up_after(12).context("less than 12 months of shared history")?;
-    let start = match args.start {
-        Some(date) => date.and_time(chrono::NaiveTime::MIN).and_utc().timestamp(),
-        None => earliest,
-    };
-    ensure!(
-        start >= earliest,
-        "--start is too early: these assets have 12 months of history from {}",
-        day(earliest, Utc.fix())
-    );
-    let config = args.account.config(Some(start));
-    let options = AllocationArgs { min_dividend_yield: args.dga_min_yield };
+    let comparison = Library::load(&args.dir, chosen)?.compare(chosen, args.start, args.end)?;
+    let market = &comparison.market;
+    for (strategy, earliest) in &comparison.left_out {
+        let name = strategy.name();
+        ensure!(
+            args.strategies.is_empty(),
+            "--start is too early: {name} has enough history from {earliest}"
+        );
+        println!("left out: {name} has enough history only from {earliest}");
+    }
+    let config = args.account.config(Some(comparison.start), Some(comparison.end));
 
     let mut results = Vec::new();
-    for strategy in chosen {
-        let name = strategy.to_possible_value().expect("no variant is skipped").get_name().to_string();
-        let mut built = strategy.build(&args.dir, &options)?;
-        let report = quand_core::run(&market, &mut *built, config).with_context(|| name.clone())?;
+    for strategy in &comparison.strategies {
+        let name = strategy.name();
+        let mut params = Params::new();
+        if *strategy == Allocation::Dga {
+            params.insert("min_dividend_yield".into(), args.dga_min_yield.into());
+        }
+        let mut built = strategy.build(&args.dir, &params)?;
+        let report = quand_core::run(market, &mut *built, config).with_context(|| name.clone())?;
         results.push((name, report));
     }
     if let [(_, report)] = &results[..] {
-        print_trades(&market, report, Utc.fix());
+        print_trades(market, report, Utc.fix());
         println!();
     }
     print_summary(&results);

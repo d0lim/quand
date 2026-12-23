@@ -173,11 +173,13 @@ static BAA: Entry = Entry {
 ",
     items: &[
         (File::Momentum, "pub struct BaaAggressive"),
+        (File::Momentum, "impl Default for BaaAggressive"),
         (File::Momentum, "impl BaaAggressive"),
         (File::Momentum, "impl Rule for BaaAggressive"),
         (File::Momentum, "fn w13612"),
         (File::Momentum, "fn over_average"),
         (File::Momentum, "fn rank"),
+        (File::Momentum, "fn top"),
         MONTHLY,
     ],
 };
@@ -209,10 +211,12 @@ static VAA: Entry = Entry {
 ",
     items: &[
         (File::Momentum, "pub struct VaaAggressive"),
+        (File::Momentum, "impl Default for VaaAggressive"),
         (File::Momentum, "impl VaaAggressive"),
         (File::Momentum, "impl Rule for VaaAggressive"),
         (File::Momentum, "fn w13612"),
         (File::Momentum, "fn rank"),
+        (File::Momentum, "fn top"),
         MONTHLY,
     ],
 };
@@ -242,6 +246,7 @@ static ADM: Entry = Entry {
 ",
     items: &[
         (File::Momentum, "pub struct AcceleratingDual"),
+        (File::Momentum, "impl Default for AcceleratingDual"),
         (File::Momentum, "impl AcceleratingDual"),
         (File::Momentum, "impl Rule for AcceleratingDual"),
         (File::Momentum, "fn ret("),
@@ -278,6 +283,7 @@ static DGA: Entry = Entry {
 ",
     items: &[
         (File::Momentum, "pub struct Dga"),
+        (File::Momentum, "impl Default for Dga"),
         (File::Momentum, "impl Dga"),
         (File::Momentum, "impl Rule for Dga"),
         (File::Momentum, "fn over_average"),
