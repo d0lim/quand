@@ -16,6 +16,7 @@ fn main() {
     let Args { data } = Args::parse();
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
+        gpui_kit::component::set_locale("ko");
         Theme::sync_system_appearance(None, cx);
         app::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());

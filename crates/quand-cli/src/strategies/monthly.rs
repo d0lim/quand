@@ -29,6 +29,9 @@ impl View {
 
 /// Decides the whole portfolio from month-end data.
 pub trait Rule {
+    /// Refuses parameters that make no sense.
+    fn check(&self) -> Result<(), Error>;
+
     fn weights(&self, view: &View) -> Result<Vec<(&'static str, f64)>, Error>;
 }
 

@@ -23,6 +23,8 @@ pub struct Config {
     /// Bars before this timestamp only serve as history: the strategy is not
     /// called and equity is not recorded.
     pub start: Option<i64>,
+    /// Bars after this timestamp are left alone, as if the data ended here.
+    pub end: Option<i64>,
 }
 
 impl Config {
@@ -162,7 +164,8 @@ pub fn run<S: Strategy + ?Sized>(market: &Market, strategy: &mut S, config: Conf
     let n = market.assets.len();
     let ts = market.timestamps();
     let first = config.start.map_or(0, |start| ts.partition_point(|t| *t < start));
-    if first == ts.len() {
+    let end = config.end.map_or(ts.len(), |end| ts.partition_point(|t| *t <= end));
+    if first >= end {
         return Err(Error::NoBars);
     }
     let mut account = Account {
@@ -175,13 +178,13 @@ pub fn run<S: Strategy + ?Sized>(market: &Market, strategy: &mut S, config: Conf
         trades: Vec::new(),
         dividends: 0.0,
     };
-    let mut equity = Vec::with_capacity(ts.len() - first);
+    let mut equity = Vec::with_capacity(end - first);
     let mut ordered = vec![0.0; n];
     let mut waiting = vec![0.0; n];
     let mut is_waiting = false;
     let mut weights = vec![0.0; n];
 
-    for (i, &now) in ts.iter().enumerate().skip(first) {
+    for (i, &now) in ts.iter().enumerate().take(end).skip(first) {
         account.receive_dividends(i);
         if is_waiting && account.can_fill(i, &waiting) {
             is_waiting = false;
@@ -214,7 +217,7 @@ pub fn run<S: Strategy + ?Sized>(market: &Market, strategy: &mut S, config: Conf
 
     for a in 0..n {
         if account.positions[a] != 0.0 {
-            let value = account.positions[a] * market.assets[a].close[ts.len() - 1];
+            let value = account.positions[a] * market.assets[a].close[end - 1];
             account.trades[account.open_trade[a]].pnl += value;
         }
     }

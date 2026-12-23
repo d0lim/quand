@@ -32,7 +32,7 @@ fn market(assets: &[&[Row]]) -> Market {
 }
 
 fn config(cash: f64) -> Config {
-    Config { cash, costs: Costs::default(), lot: 1.0, start: None }
+    Config { cash, costs: Costs::default(), lot: 1.0, start: None, end: None }
 }
 
 /// (ts, qty, price) of every fill.
@@ -168,6 +168,11 @@ fn past_results_do_not_depend_on_future_bars() {
         let part = run(&market, &mut Mixed(None), cfg).unwrap();
         assert_eq!(part.equity, full.equity[..n - 20]);
         assert_eq!(part.fills, full.fills[..part.fills.len()]);
+        // Stopping early is the same as not having the later bars.
+        let stopped = Config { end: Some((n as i64 - 1) * day), ..cfg };
+        let stopped = run(&build(300), &mut Mixed(None), stopped).unwrap();
+        assert_eq!((stopped.equity, stopped.fills), (part.equity.clone(), part.fills.clone()));
+        assert_eq!((stopped.trades, stopped.dividends), (part.trades.clone(), part.dividends));
         // Cash and shares rebuilt from the fills must agree with the engine.
         let mut cash = cfg.cash + part.dividends;
         let mut worth = 0.0;

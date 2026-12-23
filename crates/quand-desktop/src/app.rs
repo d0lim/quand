@@ -1,12 +1,14 @@
 //! The window: a gallery of strategies, and one strategy up close.
 
-use crate::backtest::{Datasets, Results, Run};
+use crate::backtest::{Datasets, Problem, Results, Run, Span};
 use crate::catalog::{Entry, Kind, StrategyId, entry};
 use crate::chart::{self, Chart, Mode, Period, percent, swatch, thousands};
 use crate::colors::{Class, Palette};
 use crate::plot;
+use chrono::{Datelike, Months, NaiveDate};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::clipboard::Clipboard;
+use gpui_kit::component::date_picker::{DatePicker, DatePickerEvent, DatePickerState, DateRangePreset};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputState, NumberInput};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -16,6 +18,7 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, IconName, Selectable, Sizable, StyledExt, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use jiff::civil;
 use quand_cli::strategies::Allocation;
 use quand_core::{Asset, Costs, Report};
 use std::path::PathBuf;
@@ -91,6 +94,9 @@ pub struct Quand {
     costs: Costs,
     fee: Entity<InputState>,
     dividend_tax: Entity<InputState>,
+    /// `None` is the longest period that every strategy has.
+    span: Option<Span>,
+    period: Entity<DatePickerState>,
     kind: Option<Kind>,
     sort: Sort,
     detail: Option<Detail>,
@@ -124,6 +130,14 @@ impl Quand {
                 })
             })
             .into();
+        let period =
+            cx.new(|cx| DatePickerState::range(window, cx).date_format("%Y.%m.%d").number_of_months(2));
+        subscriptions.push(cx.subscribe(&period, |this, _, event: &DatePickerEvent, cx| {
+            let DatePickerEvent::Change(value) = event;
+            let days = value.start().zip(value.end());
+            this.span = days.map(|(a, b)| Span { from: from_civil(a.date()), to: from_civil(b.date()) });
+            this.rerun(cx);
+        }));
         subscriptions.push(cx.observe_window_appearance(window, |_, window, cx| {
             gpui_kit::component::Theme::sync_system_appearance(Some(window), cx);
         }));
@@ -136,6 +150,8 @@ impl Quand {
             costs,
             fee,
             dividend_tax,
+            span: None,
+            period,
             kind: None,
             sort: Sort::Listed,
             detail: None,
@@ -148,12 +164,12 @@ impl Quand {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        let (dir, costs) = (self.dir.clone(), self.costs);
+        let (dir, costs, span) = (self.dir.clone(), self.costs, self.span);
         self.data = None;
         self.work = cx.spawn(async move |this, cx| {
             let work = cx.background_spawn(async move {
                 let data = Datasets::load(&dir);
-                let results = data.run_all(costs);
+                let results = data.run_all(costs, span);
                 (Arc::new(data), results)
             });
             let (data, results) = work.await;
@@ -173,10 +189,15 @@ impl Quand {
             return;
         }
         self.costs = costs;
-        // Without data, loading is still running with the old costs.
+        self.rerun(cx);
+    }
+
+    fn rerun(&mut self, cx: &mut Context<Self>) {
+        let (costs, span) = (self.costs, self.span);
+        // Without data, loading is still running with the old settings.
         let Some(data) = self.data.clone() else { return self.load(cx) };
         self.work = cx.spawn(async move |this, cx| {
-            let results = cx.background_spawn(async move { data.run_all(costs) }).await;
+            let results = cx.background_spawn(async move { data.run_all(costs, span) }).await;
             let _ = this.update(cx, |this, cx| this.show(results, cx));
         });
     }
@@ -318,10 +339,6 @@ impl Quand {
         let kinds = std::iter::once("전체").chain(Kind::ALL.map(Kind::label));
         let kind = self.kind.and_then(|k| Kind::ALL.iter().position(|a| *a == k)).map_or(0, |i| i + 1);
         let sort = Sort::ALL.iter().position(|s| s.0 == self.sort).unwrap_or(0);
-        let period = self.run(Allocation::Spy.into()).map(|run| {
-            let (from, to) = (run.dates()[0], run.dates()[run.len() - 1]);
-            format!("{} ~ {} ({:.1}년)", from.format("%Y.%m.%d"), to.format("%Y.%m.%d"), run.report.years())
-        });
         v_flex()
             .flex_none()
             .px_6()
@@ -362,11 +379,56 @@ impl Quand {
                     .flex_wrap()
                     .text_size(px(12.0))
                     .text_color(colors.muted)
-                    .children(period)
+                    .child(self.period(cx))
                     .child(key(div().w(px(12.0)).h(px(2.0)).bg(colors.ink), "전략"))
                     .child(key(div().w(px(12.0)).h(px(2.0)).bg(colors.benchmark), "비교 기준 SPY"))
                     .children(Class::ALL.map(|c| key(swatch(colors.class(c)), c.label()))),
             )
+    }
+
+    /// The compared period, and a calendar to change it.
+    fn period(&self, cx: &App) -> impl IntoElement {
+        let run = self.run(Allocation::Spy.into());
+        let shown = run.map(|run| {
+            let (from, to) = (run.dates()[0], run.dates()[run.len() - 1]);
+            format!("{} - {}", from.format("%Y.%m.%d"), to.format("%Y.%m.%d"))
+        });
+        let compared = StrategyId::ALL.iter().filter(|id| matches!(id, StrategyId::Etf(_)));
+        let compared = compared.filter(|id| self.run(**id).is_some()).count();
+        let note = match run {
+            Some(run) => format!("{:.1}년, 전략 {compared}개", run.report.years()),
+            None if self.results.is_empty() => String::new(),
+            None => "이 기간에는 비교할 거래일이 없습니다".into(),
+        };
+        h_flex()
+            .gap_2()
+            .child(
+                div().w(px(210.0)).text_color(cx.theme().foreground).child(
+                    DatePicker::new(&self.period)
+                        .small()
+                        .cleanable(true)
+                        .accessibility_label("비교 기간")
+                        // Shown while no period is chosen.
+                        .placeholder(shown.unwrap_or("비교 기간".into()))
+                        .presets(self.presets()),
+                ),
+            )
+            .child(note)
+    }
+
+    fn presets(&self) -> Vec<DateRangePreset> {
+        let Some(data) = &self.data else { return Vec::new() };
+        let Some(last) = data.last_day() else { return Vec::new() };
+        let starts = data.starts();
+        let most = starts.first().map_or(0, |s| s.1);
+        // With one or two strategies there is little to compare.
+        let joined = starts.into_iter().filter(|s| s.1 > 2).map(|(day, count)| {
+            let who = if count == most { "전략 모두".into() } else { format!("전략 {count}개") };
+            (format!("{who} · {}부터", day.format("%Y.%m")), day)
+        });
+        let recent = [3, 5].map(|n| (format!("최근 {n}년"), last - Months::new(12 * n)));
+        let range = |(label, from)| DateRangePreset::range(label, to_civil(from), to_civil(last));
+        joined.chain(recent).map(range).collect()
     }
 
     fn data_problem(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -421,7 +483,7 @@ impl Quand {
         let entry = entry(id);
         let picture = match self.results.get(&id) {
             None => Skeleton::new().w_full().h(px(134.0)).into_any_element(),
-            Some(Err(_)) => v_flex()
+            Some(Err(problem)) => v_flex()
                 .h(px(134.0))
                 .items_center()
                 .justify_center()
@@ -429,7 +491,10 @@ impl Quand {
                 .bg(theme.muted)
                 .text_size(px(12.0))
                 .text_color(colors.muted)
-                .child("데이터 없음")
+                .child(match problem {
+                    Problem::TooYoung(day) => format!("{}부터 비교할 수 있습니다", day.format("%Y.%m.%d")),
+                    Problem::Failed(_) => "결과 없음".into(),
+                })
                 .into_any_element(),
             Some(Ok(run)) => {
                 let range = match id {
@@ -487,7 +552,11 @@ impl Quand {
             )
             .child(
                 h_flex()
-                    .child(metric("연수익률", report.map(|r| percent(r.cagr(), 1))))
+                    .child(match report {
+                        // A few good weeks would become a fantastic year.
+                        Some(r) if r.years() < 0.99 => metric("누적", Some(percent(r.total_return(), 1))),
+                        _ => metric("연수익률", report.map(|r| percent(r.cagr(), 1))),
+                    })
                     .child(metric("최대 낙폭", report.map(|r| percent(-r.max_drawdown(), 1))))
                     .child(metric("변동성", report.map(|r| plain_percent(r.volatility(), 1)))),
             )
@@ -523,7 +592,13 @@ impl Quand {
             (_, Some(Err(_))) if self.data.as_ref().is_some_and(|d| d.etf_error().is_some()) => {
                 page.children(self.data_problem(cx))
             }
-            (_, Some(Err(error))) => page.child(format!("백테스트를 실행하지 못했습니다: {error}")),
+            (_, Some(Err(Problem::TooYoung(day)))) => page.child(format!(
+                "보유 종목이 늦게 상장되어 {}부터 비교할 수 있습니다. 갤러리에서 비교 기간을 바꾸세요.",
+                day.format("%Y.%m.%d")
+            )),
+            (_, Some(Err(Problem::Failed(error)))) => {
+                page.child(format!("백테스트를 실행하지 못했습니다: {error}"))
+            }
             _ => page.child(Skeleton::new().w_full().flex_1()),
         }
     }
@@ -660,6 +735,14 @@ impl Render for Quand {
             .child(self.title_bar(cx))
             .child(div().flex_1().min_h_0().child(body))
     }
+}
+
+fn from_civil(d: civil::Date) -> NaiveDate {
+    NaiveDate::from_ymd_opt(d.year().into(), d.month() as u32, d.day() as u32).expect("the same calendar")
+}
+
+fn to_civil(d: NaiveDate) -> civil::Date {
+    civil::date(d.year() as i16, d.month() as i8, d.day() as i8)
 }
 
 /// A percentage as typed; empty counts as zero.

@@ -2,103 +2,145 @@
 //! Knows nothing about the GUI.
 
 use crate::catalog::StrategyId;
-use anyhow::Context;
 use chrono::{DateTime, NaiveDate};
 use clap::ValueEnum;
-use quand_cli::data;
-use quand_cli::strategies::{Allocation, AllocationArgs, BuyAndHold, all_symbols, sma_cross};
+use quand_cli::compare::Library;
+use quand_cli::strategies::{Allocation, BuyAndHold, Params, sma_cross};
+use quand_cli::{CASH, data};
 use quand_core::{Asset, Config, Costs, Market, Report, Strategy};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The same defaults as the command line, so both print the same numbers.
-const CASH: f64 = 10_000_000.0;
 /// What the synthetic data file is called in the app.
 const SAMPLE: &str = "가짜 종목";
-const DGA_MIN_YIELD: f64 = 1.6;
 const SMA: sma_cross::Args = sma_cross::Args { fast: 10, slow: 30 };
 
+#[derive(Clone)]
 struct Dataset {
     market: Arc<Market>,
     dates: Arc<Vec<NaiveDate>>,
-    /// First bar to trade; earlier ones are history for the momentum rules.
+    /// Bars to trade; earlier ones are history for the momentum rules.
     start: Option<i64>,
+    end: Option<i64>,
 }
 
 impl Dataset {
-    fn new(market: Market, utc_offset: i32, start: Option<i64>) -> Self {
+    fn new(market: Market, utc_offset: i32) -> Self {
         let date = |ts: &i64| {
             let local = DateTime::from_timestamp(ts + i64::from(utc_offset), 0);
             local.expect("came from a parsed timestamp").date_naive()
         };
         let dates = market.timestamps().iter().map(date).collect();
-        Dataset { market: Arc::new(market), dates: Arc::new(dates), start }
+        Dataset { market: Arc::new(market), dates: Arc::new(dates), start: None, end: None }
     }
 }
 
 /// Everything read from disk. A missing file fails only the strategies that need it.
 pub struct Datasets {
     etf_dir: PathBuf,
-    etf: Result<Dataset, String>,
+    etf: Result<Library, String>,
     sample: Result<Dataset, String>,
 }
 
-pub type Results = HashMap<StrategyId, Result<Arc<Run>, String>>;
+/// Days to compare the ETF strategies over, both included.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Span {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+}
+
+/// Why a strategy has no result.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Problem {
+    Failed(String),
+    /// Its assets are too young for the chosen period; it could start on this day.
+    TooYoung(NaiveDate),
+}
+
+pub type Results = HashMap<StrategyId, Result<Arc<Run>, Problem>>;
 
 impl Datasets {
     /// `dir` is laid out like the repository's `data/`.
     pub fn load(dir: &Path) -> Self {
         let etf_dir = dir.join("us");
-        let etf = || -> anyhow::Result<Dataset> {
-            // One market for all of them, so that they are compared over the same days.
-            let market = data::read_market(&etf_dir, &all_symbols(Allocation::value_variants()))?;
-            let start = market.warmed_up_after(12).context("less than 12 months of shared history")?;
-            Ok(Dataset::new(market, 0, Some(start)))
-        };
         let sample = || -> anyhow::Result<Dataset> {
             let data = data::read_file(&dir.join("synthetic-daily.csv"))?;
             let offset = data.offset.local_minus_utc();
-            Ok(Dataset::new(Market::new([(SAMPLE.into(), data.bars)], offset)?, offset, None))
+            Ok(Dataset::new(Market::new([(SAMPLE.into(), data.bars)], offset)?, offset))
         };
         let text = |e: anyhow::Error| format!("{e:#}");
-        Datasets { etf: etf().map_err(text), sample: sample().map_err(text), etf_dir }
+        let etf = Library::load(&etf_dir, Allocation::value_variants()).map_err(text);
+        Datasets { etf, sample: sample().map_err(text), etf_dir }
     }
 
     pub fn etf_error(&self) -> Option<&str> {
         self.etf.as_ref().err().map(String::as_str)
     }
 
-    pub fn run_all(&self, costs: Costs) -> Results {
-        let benchmark = self.run(Allocation::Spy.into(), costs, None).ok();
-        StrategyId::ALL
-            .iter()
-            .map(|id| {
-                let result = match id {
-                    StrategyId::Etf(_) => self.run(*id, costs, benchmark.clone()),
-                    StrategyId::SmaCross => self.run(*id, costs, None),
-                };
-                (*id, result.map(Arc::new))
-            })
-            .collect()
+    pub fn last_day(&self) -> Option<NaiveDate> {
+        self.etf.as_ref().ok().map(Library::last_day)
     }
 
-    fn run(&self, id: StrategyId, costs: Costs, benchmark: Option<Run>) -> Result<Run, String> {
-        let text = |e: anyhow::Error| format!("{e:#}");
-        let (set, mut strategy): (&Dataset, Box<dyn Strategy>) = match id {
-            StrategyId::Etf(a) => {
-                let set = self.etf.as_ref().map_err(String::clone)?;
-                let options = AllocationArgs { min_dividend_yield: DGA_MIN_YIELD };
-                (set, a.build(&self.etf_dir, &options).map_err(text)?)
-            }
-            StrategyId::SmaCross => {
-                let set = self.sample.as_ref().map_err(String::clone)?;
-                (set, Box::new(sma_cross::SmaCross::new(SMA).map_err(text)?))
+    /// Days from which another strategy joins the comparison, latest first,
+    /// with how many there are by then.
+    pub fn starts(&self) -> Vec<(NaiveDate, usize)> {
+        let Ok(library) = &self.etf else { return Vec::new() };
+        let mut days: Vec<_> = library.earliest().iter().map(|e| e.1).collect();
+        days.sort();
+        let mut out: Vec<_> = days.iter().enumerate().map(|(i, day)| (*day, i + 1)).collect();
+        out.reverse();
+        // Of strategies that join on the same day, the last one counts them all.
+        out.dedup_by_key(|s| s.0);
+        out
+    }
+
+    /// Runs everything. Without `span`, the ETF strategies are compared over
+    /// the longest period that all of them have. The sample has its own days.
+    pub fn run_all(&self, costs: Costs, span: Option<Span>) -> Results {
+        let mut out = Results::new();
+        let sample = self.sample.clone().map_err(Problem::Failed);
+        let sample = sample.and_then(|set| self.run(&set, StrategyId::SmaCross, costs, None));
+        out.insert(StrategyId::SmaCross, sample.map(Arc::new));
+
+        let all = Allocation::value_variants();
+        let compared = self.etf.as_ref().map_err(String::clone).and_then(|library| {
+            let days = (span.map(|s| s.from), span.map(|s| s.to));
+            library.compare(all, days.0, days.1).map_err(|e| format!("{e:#}"))
+        });
+        let compared = match compared {
+            Ok(compared) => compared,
+            Err(e) => {
+                out.extend(all.iter().map(|a| ((*a).into(), Err(Problem::Failed(e.clone())))));
+                return out;
             }
         };
-        let config = Config { cash: CASH, costs, lot: 1.0, start: set.start };
-        let run = |s: &mut dyn Strategy| quand_core::run(&set.market, s, config).map_err(|e| e.to_string());
+        let mut set = Dataset::new(compared.market, 0);
+        (set.start, set.end) = (Some(compared.start), Some(compared.end));
+        let benchmark = self.run(&set, Allocation::Spy.into(), costs, None).ok();
+        for a in compared.strategies {
+            let run = self.run(&set, a.into(), costs, benchmark.clone());
+            out.insert(a.into(), run.map(Arc::new));
+        }
+        out.extend(compared.left_out.into_iter().map(|(a, day)| (a.into(), Err(Problem::TooYoung(day)))));
+        out
+    }
+
+    fn run(
+        &self,
+        set: &Dataset,
+        id: StrategyId,
+        costs: Costs,
+        benchmark: Option<Run>,
+    ) -> Result<Run, Problem> {
+        let text = |e: anyhow::Error| Problem::Failed(format!("{e:#}"));
+        let mut strategy: Box<dyn Strategy> = match id {
+            StrategyId::Etf(a) => a.build(&self.etf_dir, &Params::new()).map_err(text)?,
+            StrategyId::SmaCross => Box::new(sma_cross::SmaCross::new(SMA).map_err(text)?),
+        };
+        let config = Config { cash: CASH, costs, lot: 1.0, start: set.start, end: set.end };
+        let run = |s: &mut dyn Strategy| quand_core::run(&set.market, s, config).map_err(|e| text(e.into()));
         let mut out = Run::new(set, run(&mut *strategy)?);
         match id {
             StrategyId::Etf(Allocation::Spy) => {}
@@ -165,7 +207,7 @@ pub struct Run {
 impl Run {
     fn new(set: &Dataset, report: Report) -> Self {
         let market = set.market.clone();
-        let first = market.len() - report.equity.len();
+        let first = market.timestamps().partition_point(|t| *t < report.equity[0].0);
         let mut fills = report.fills.iter().peekable();
         let mut held: Vec<(Asset, f64, Vec<f32>)> = Vec::new();
         for (i, &(ts, equity)) in report.equity.iter().enumerate() {
@@ -201,7 +243,7 @@ impl Run {
     }
 
     pub fn dates(&self) -> &[NaiveDate] {
-        &self.all_dates[self.first..]
+        &self.all_dates[self.first..self.first + self.len()]
     }
 
     /// What is held at the close of bar `i`, largest first.
@@ -273,7 +315,7 @@ mod tests {
     #[test]
     fn series_agree_with_the_report() {
         let sets = Datasets::load(&repo_data());
-        let results = sets.run_all(Costs::default());
+        let results = sets.run_all(Costs::default(), None);
         assert_eq!(results.len(), StrategyId::ALL.len());
         let run = results[&StrategyId::SmaCross].as_ref().unwrap();
         assert_eq!(run.len(), 500);
@@ -287,7 +329,7 @@ mod tests {
     #[test]
     fn blocks_cover_every_bar_and_match_the_trades() {
         let sets = Datasets::load(&repo_data());
-        let results = sets.run_all(Costs::default());
+        let results = sets.run_all(Costs::default(), None);
         let run = results[&StrategyId::SmaCross].as_ref().unwrap();
         assert!(run.blocks.windows(2).all(|w| w[0].bars.end == w[1].bars.start));
         assert_eq!((run.blocks[0].bars.start, run.blocks.last().unwrap().bars.end), (0, run.len()));
@@ -299,12 +341,26 @@ mod tests {
     }
 
     #[test]
+    fn a_shorter_period_shows_only_its_own_bars() {
+        let sets = Datasets::load(&repo_data());
+        let mut set = sets.sample.clone().unwrap();
+        let ts = set.market.timestamps().to_vec();
+        (set.start, set.end) = (Some(ts[100]), Some(ts[199]));
+        let run = sets.run(&set, StrategyId::SmaCross, Costs::default(), None).unwrap();
+        assert_eq!((run.len(), run.dates().len(), run.growth.len()), (100, 100, 100));
+        assert_eq!(run.dates()[99], set.dates[199]);
+        let asset = run.assets().next().unwrap();
+        assert_eq!((run.bar(asset, 0).ts, run.bar(asset, 99).ts), (ts[100], ts[199]));
+        assert_eq!(run.benchmark.unwrap().growth.len(), 100);
+    }
+
+    #[test]
     fn missing_etf_data_leaves_the_sample_working() {
         let dir = std::env::temp_dir().join(format!("quand-desktop-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::copy(repo_data().join("synthetic-daily.csv"), dir.join("synthetic-daily.csv")).unwrap();
         let sets = Datasets::load(&dir);
-        let results = sets.run_all(Costs::default());
+        let results = sets.run_all(Costs::default(), None);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(sets.etf_error().unwrap().contains(".csv"));
         assert!(results[&Allocation::Spy.into()].is_err());

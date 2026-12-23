@@ -30,6 +30,7 @@ impl Shots {
         );
         cx.update(|cx| {
             init(cx);
+            component::set_locale("ko");
             bind_keys(cx);
         });
         let mut app = None;
@@ -178,6 +179,27 @@ fn main() {
     s.click(1227.0, 22.0);
     s.click(48.0, 255.0);
     s.save("fee-raised");
+
+    let mut s = Shots::open(&data, ThemeMode::Light, 1440.0, 900.0);
+    s.click(120.0, 110.0);
+    s.save("period-open");
+    // The second preset leaves DGA out.
+    s.click(110.0, 180.0);
+    s.save("period-longer");
+    // Clear it, then pick two days of the month the calendar still shows.
+    s.click(219.0, 112.0);
+    s.save("period-cleared");
+    s.click(120.0, 112.0);
+    s.click(273.0, 245.0);
+    s.click(273.0, 329.0);
+    s.save("period-by-hand");
+    s.click(219.0, 112.0);
+    s.click(120.0, 110.0);
+    s.click(110.0, 190.0);
+    s.show(StrategyId::Etf(Allocation::Dga));
+    s.save("period-too-young");
+    s.show(baa);
+    s.save("period-detail");
 
     let mut s = Shots::open(&data, ThemeMode::Dark, 1440.0, 900.0);
     s.click(200.0, 250.0);

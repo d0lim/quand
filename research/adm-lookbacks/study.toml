@@ -1,0 +1,19 @@
+# Does Accelerating Dual Momentum depend on its exact lookback months?
+strategy = "adm"
+benchmark = "spy"
+rank_by = "sharpe" # or "cagr", "calmar"
+
+# Results from this day on stay hidden until --open-holdout.
+holdout = 2023-01-01
+# The years before it are split into this many equal parts.
+folds = 4
+# start = 2010-01-01  # as early as the data allows if left out
+
+[costs]
+fee = 0.001
+dividend_tax = 0.15
+
+# Every combination of these values is tried.
+[params]
+lookbacks = [[1], [3], [6], [12], [1, 3], [1, 3, 6], [3, 6], [3, 6, 12], [6, 12], [1, 3, 6, 12]]
+bond_lookback = [1, 3, 6]

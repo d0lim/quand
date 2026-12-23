@@ -76,6 +76,12 @@ impl Report {
         (variance * n / self.years()).sqrt()
     }
 
+    /// Annualised mean return over volatility, with cash earning nothing.
+    pub fn sharpe(&self) -> f64 {
+        let sum: f64 = self.equity.windows(2).map(|w| w[1].1 / w[0].1 - 1.0).sum();
+        sum / self.years() / self.volatility()
+    }
+
     /// Largest peak-to-trough loss at bar closes, as a positive fraction.
     pub fn max_drawdown(&self) -> f64 {
         let mut peak = self.initial_cash;
