@@ -2,6 +2,19 @@
 
 Rust 백테스트 엔진. 전략도 Rust로 작성한다. 투자 권유가 아니며, 과거 성과는 미래를 보장하지 않는다.
 
+## 데스크톱 앱
+
+전략을 갤러리로 훑어보고, 하나를 열어 차트와 설명, 코드, 매매 내역을 함께 본다. [GPUI](https://www.gpui.rs)로 만들었고 macOS에서만 확인했다.
+
+```sh
+cargo run --release -j4 -p quand-desktop                       # 이 저장소의 data/를 읽는다
+cargo run --release -j4 -p quand-desktop -- --data <폴더>      # us/가 들어 있는 다른 폴더
+```
+
+ETF 데이터가 없으면 가짜 데이터를 쓰는 `sma-cross`만 결과가 나온다. 먼저 아래 `fetch`로 받는다. 비용은 오른쪽 위에서 바꾸며, 처음 값은 수수료 0.1%와 배당세 15%다.
+
+차트는 스크롤이나 핀치로 확대하고, 끌어서 옮기고, 두 번 눌러 처음으로 돌린다. `Esc`는 갤러리로 돌아간다.
+
 ## 자산배분 전략
 
 ```sh
@@ -63,12 +76,14 @@ CSV 열은 `timestamp,open,high,low,close,volume`이고 `dividend`는 선택이�
 |---|---|
 | `crates/quand-core` | 엔진: 봉 데이터, 지표, 체결, 잔고, 성과. 외부 의존성 없음 |
 | `crates/quand-cli` | `quand` 명령, 데이터 받기, 전략 모음(`src/strategies/`) |
+| `crates/quand-desktop` | 데스크톱 앱. 의존성이 커서 `-p quand-desktop`을 붙일 때만 빌드된다 |
 | `spikes/` | 버릴 수 있는 실험. 워크스페이스에 포함되지 않음 |
 
 ## 전략 추가
 
 - 월말에 비중을 정하는 전략: `strategies/momentum.rs`에 `Rule`을 구현하고 `strategies/mod.rs`의 `Allocation`에 추가한다.
 - 그 밖의 전략: `Strategy`를 구현하고(`sma_cross.rs` 참고) `StrategyArgs`에 추가한다.
+- 갤러리에 보이려면 `crates/quand-desktop/src/catalog.rs`에 설명과 보여 줄 코드 항목을 추가한다. 코드는 실제 소스에서 뽑아 쓰므로 복사하지 않는다. `Allocation`에 있는데 갤러리에 없으면 테스트가 실패한다.
 
 전략은 `ctx`로만 데이터를 읽고 주문한다. 미래 데이터를 못 보게 하는 장치이자, 나중에 TypeScript(V8) 전략을 붙일 자리다. 엔진 내부 타입을 전략에 노출하지 않는다.
 
@@ -89,7 +104,14 @@ CSV 열은 `timestamp,open,high,low,close,volume`이고 `dividend`는 선택이�
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo run --release -p quand-core --example throughput
+
+# 데스크톱 앱
+cargo test -j4 -p quand-desktop
+cargo clippy -j4 -p quand-desktop --all-targets -- -D warnings
+cargo run --release -j4 -p quand-desktop --example screenshots  # target/screenshots/에 화면 저장
 ```
+
+Rust 버전은 `rust-toolchain.toml`에 1.100.1로 고정했다. GPUI 0.3.0이 1.98.1에서는 빌드되지 않는다.
 
 ## 라이선스
 

@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*"]
+# The desktop app pulls in a GUI framework, so it is built only when asked for with -p.
+default-members = ["crates/quand-core", "crates/quand-cli"]
 exclude = ["spikes"]
 resolver = "3"
 
