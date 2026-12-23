@@ -1,13 +1,10 @@
-mod data;
-mod fetch;
-mod strategies;
-
 use anyhow::{Context, ensure};
 use chrono::{DateTime, FixedOffset, NaiveDate, Offset, Utc};
 use clap::{Parser, Subcommand, ValueEnum};
-use quand_core::{Asset, Config, Costs, Market, Report};
+use quand_cli::strategies::{self, Allocation, AllocationArgs, BuyAndHold, all_symbols};
+use quand_cli::{data, fetch};
+use quand_core::{Config, Costs, Market, Report};
 use std::path::PathBuf;
-use strategies::{Allocation, AllocationArgs};
 
 #[derive(Parser)]
 #[command(name = "quand", version, about = "Backtest trading strategies")]
@@ -116,30 +113,10 @@ fn run(args: RunArgs) -> anyhow::Result<()> {
     let report = quand_core::run(&market, &mut *strategy, config)?;
     print_trades(&market, &report, data.offset);
     println!();
-    print_summary(&[("strategy".into(), report), ("buy and hold".into(), buy_and_hold(&market, config)?)]);
+    let hold = quand_core::run(&market, &mut BuyAndHold::default(), config)?;
+    print_summary(&[("strategy".into(), report), ("buy and hold".into(), hold)]);
     print_cost_note(config);
     Ok(())
-}
-
-fn buy_and_hold(market: &Market, config: Config) -> anyhow::Result<Report> {
-    struct Hold(Option<Asset>);
-    impl quand_core::Strategy for Hold {
-        fn init(&mut self, ctx: &mut quand_core::InitCtx) -> Result<(), quand_core::Error> {
-            self.0 = Some(ctx.only_asset());
-            Ok(())
-        }
-        fn on_bar(&mut self, ctx: &mut quand_core::BarCtx) -> Result<(), quand_core::Error> {
-            ctx.set_weights(&[(self.0.expect("init runs first"), 1.0)])
-        }
-    }
-    Ok(quand_core::run(market, &mut Hold(None), config)?)
-}
-
-fn all_symbols(strategies: &[Allocation]) -> Vec<&'static str> {
-    let mut all: Vec<_> = strategies.iter().flat_map(|s| s.symbols()).collect();
-    all.sort();
-    all.dedup();
-    all
 }
 
 fn allocate(args: AllocateArgs) -> anyhow::Result<()> {

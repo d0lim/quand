@@ -54,6 +54,15 @@ impl Market {
         &self.symbols[asset.0]
     }
 
+    pub fn symbols(&self) -> impl Iterator<Item = &str> {
+        self.symbols.iter().map(String::as_str)
+    }
+
+    /// The asset's bars on the shared timestamps.
+    pub fn bars(&self, asset: Asset) -> &Bars {
+        &self.assets[asset.0]
+    }
+
     pub fn timestamps(&self) -> &[i64] {
         &self.assets[0].ts
     }

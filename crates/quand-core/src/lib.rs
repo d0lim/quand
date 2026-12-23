@@ -15,6 +15,7 @@ mod strategy;
 pub use bars::{Bar, Bars, Price};
 pub use engine::{Config, Costs, run};
 pub use error::Error;
+pub use indicators::{ema, sma};
 pub use market::{Asset, Market};
 pub use report::{Fill, Report, Trade};
 pub use strategy::{BarCtx, Indicator, InitCtx, Strategy};
