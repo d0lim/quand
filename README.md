@@ -1,0 +1,92 @@
+# quand
+
+Rust 백테스트 엔진. 전략도 Rust로 작성한다. 투자 권유가 아니며, 과거 성과는 미래를 보장하지 않는다.
+
+## 자산배분 전략
+
+```sh
+# 데이터 받기 (토스증권 Open API 키 필요). 같은 키로 발급한 기존 토큰은 무효가 된다.
+TOSS_CLIENT_ID=... TOSS_CLIENT_SECRET=... cargo run --release -- fetch
+
+# 전부 같은 기간으로 비교
+cargo run --release -- allocate --fee 0.001 --dividend-tax 0.15
+
+# 하나만: 매매 내역까지 출력하고, 필요한 ETF만 쓰므로 기간이 더 길어진다
+cargo run --release -- allocate adm
+```
+
+비용 값은 예시다. 기본값은 비용 0이니 실제 수수료와 세율로 바꿔서 쓴다. 양도소득세와 환율은 반영하지 않는다.
+
+| 이름 | 규칙 | 출처 |
+|---|---|---|
+| `baa-aggressive` | SPY·VWO·VEA·BND 중 하나라도 13612W 모멘텀이 음수면 방어. 공격: QQQ·VWO·VEA·BND 중 1개. 방어: TIP·DBC·BIL·IEF·TLT·LQD·BND 중 상위 3개, BIL보다 약한 자리는 BIL | [Keller 2022](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=4166845) |
+| `vaa-aggressive` | SPY·VEA·VWO·BND가 모두 양수면 그중 1개, 아니면 LQD·IEF·SHY 중 1개 | [Keller·Keuning 2017](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3002624) |
+| `adm` | SPY와 SCZ 중 1·3·6개월 평균 수익률이 높은 쪽. 둘 다 0 이하면 TLT·TIP 중 최근 1개월이 나은 쪽 | [Engineered Portfolio](https://engineeredportfolio.com/2018/05/02/accelerating-dual-momentum-investing/) |
+| `dga` | TIP이 12개월 평균 위, S&P 500 배당수익률 1.6% 이상, 7~15개월 전 장단기 금리차(10년-3개월)가 -0.5%p 아래로 간 적 없음. 모두 맞으면 QQQ·SCHD 중 1개, 아니면 BIL·TLT·PDBC 중 1개나 현금 | [Allocate Smartly의 2024년 1월 개정판 설명](https://allocatesmartly.com/chois-dividend-growth-allocation/) |
+| `all-weather` | VTI 30, TLT 40, IEF 15, GLD 7.5, DBC 7.5. 연말 리밸런싱 | Tony Robbins가 공개한 비중 |
+| `permanent` | VTI·TLT·GLD·BIL 25씩. 연말에 15~35% 밖으로 나간 자산이 있으면 리밸런싱 | Harry Browne |
+| `60-40`, `spy` | 비교 기준 | |
+
+원문과 다른 점:
+
+- 논문은 월말 종가에 판단하고 같은 종가에 산다. 여기서는 **다음 거래일 시가**에 산다.
+- 실제 ETF 가격만 쓴다. 논문의 장기 백테스트처럼 상장 전을 지수로 채우지 않는다.
+- `dga`는 논문 원문이 아니라 위 글을 보고 썼다. 배당수익률은 SPY의 최근 365일 분배금에 보수 0.0945%를 더해 추정한다. `--dga-min-yield 0`이면 배당수익률 조건을 끈다.
+
+### 데이터
+
+| 내용 | 출처 |
+|---|---|
+| 일봉 | 토스증권 Open API, 수정 전 가격 |
+| 배당, 분할 | Yahoo Finance (비공식 주소라 언제든 막힐 수 있음) |
+| 장단기 금리차 | FRED `T10Y3MM` (`curl` 필요) |
+
+토스 수정주가는 분배금을 일부만 반영해서 쓰지 않는다. 모멘텀은 배당을 재투자한 가격으로 계산하고, 실제 잔고에는 배당락일에 배당을 현금으로 넣는다.
+
+받은 데이터는 `data/us/`에 저장되고 git에서 제외된다. 토스 데이터는 재배포할 수 없으니 커밋하지 않는다.
+
+## 단일 종목 전략
+
+```sh
+cargo run --release -- run --data data/synthetic-daily.csv \
+  --fee 0.00015 --sell-tax 0.002 --slippage 0.0005 \
+  sma-cross --fast 10 --slow 30
+```
+
+`data/synthetic-daily.csv`는 무작위로 만든 가짜 데이터다.
+
+CSV 열은 `timestamp,open,high,low,close,volume`이고 `dividend`는 선택이다. 오래된 순서여야 한다. 시각은 RFC 3339 또는 `YYYY-MM-DD`.
+
+## 구조
+
+| 경로 | 역할 |
+|---|---|
+| `crates/quand-core` | 엔진: 봉 데이터, 지표, 체결, 잔고, 성과. 외부 의존성 없음 |
+| `crates/quand-cli` | `quand` 명령, 데이터 받기, 전략 모음(`src/strategies/`) |
+| `spikes/` | 버릴 수 있는 실험. 워크스페이스에 포함되지 않음 |
+
+## 전략 추가
+
+- 월말에 비중을 정하는 전략: `strategies/momentum.rs`에 `Rule`을 구현하고 `strategies/mod.rs`의 `Allocation`에 추가한다.
+- 그 밖의 전략: `Strategy`를 구현하고(`sma_cross.rs` 참고) `StrategyArgs`에 추가한다.
+
+전략은 `ctx`로만 데이터를 읽고 주문한다. 미래 데이터를 못 보게 하는 장치이자, 나중에 TypeScript(V8) 전략을 붙일 자리다. 엔진 내부 타입을 전략에 노출하지 않는다.
+
+## 체결 규칙
+
+- 종가에 판단하고 **다음 봉의 시가**에 체결한다. 거래할 자산 중 하나라도 거래량이 0이면 다음 봉까지 기다린다.
+- 여러 자산은 모두 거래된 날만 쓴다. 빠진 날의 배당은 다음 봉으로 옮긴다.
+- `set_weights`는 목표 비중이 바뀔 때만 거래하고, `rebalance`는 비중이 같아도 다시 맞춘다.
+- 매도를 먼저 하고, 현금이 모자라면 매수를 같은 비율로 줄인다.
+- 롱 전용이다. 공매도와 레버리지는 오류로 처리한다.
+- 거래량 대비 체결 한도와 시장 충격은 반영하지 않는다. 현금 이자는 0이다.
+- 끝까지 보유 중인 포지션은 마지막 종가로 평가하고 매도 비용은 빼지 않는다.
+- 지표는 봉이 부족하면 `NaN`이고, `NaN`과의 비교는 항상 거짓이다.
+
+## 개발
+
+```sh
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo run --release -p quand-core --example throughput
+```

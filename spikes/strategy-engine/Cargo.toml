@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "strategy-engine-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+v8 = "=158.1.0"
+rquickjs = "=0.15.0"
+boa_engine = "=0.22.0"
+oxc = { version = "=0.164.0", features = ["codegen", "transformer", "semantic"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

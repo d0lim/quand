@@ -1,0 +1,4 @@
+target/
+.DS_Store
+# Toss Securities forbids redistributing its market data
+data/us/
