@@ -1,0 +1,19 @@
+[package]
+name = "quand-desktop"
+version.workspace = true
+edition.workspace = true
+# gpui 0.3 does not compile on 1.98 and older.
+rust-version = "1.100"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+quand-core = { path = "../quand-core" }
+quand-cli = { path = "../quand-cli" }
+anyhow = "1"
+chrono = { version = "0.4", default-features = false }
+clap = { version = "4", features = ["derive"] }
+gpui-kit = { version = "1.1", features = ["tree-sitter-rust"] }
+
+[dev-dependencies]
+gpui-kit = { version = "1.1", features = ["test-support"] }

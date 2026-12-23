@@ -2,11 +2,13 @@
 //! ones in [`Allocation`]. To add one, write it and add a variant and an arm.
 
 mod fixed;
+mod hold;
 mod momentum;
 mod monthly;
-mod sma_cross;
+pub mod sma_cross;
 
 pub use fixed::Fixed;
+pub use hold::BuyAndHold;
 
 use crate::data::{self, MonthlySeries};
 use crate::fetch::YIELD_CURVE;
@@ -29,7 +31,7 @@ impl StrategyArgs {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, ValueEnum)]
 pub enum Allocation {
     /// Keller's Bold Asset Allocation, aggressive (BAA-G4)
     BaaAggressive,
@@ -54,6 +56,14 @@ pub enum Allocation {
 pub struct AllocationArgs {
     /// Percent; 0 turns DGA's valuation check off.
     pub min_dividend_yield: f64,
+}
+
+/// Every symbol the given strategies need, once each.
+pub fn all_symbols(strategies: &[Allocation]) -> Vec<&'static str> {
+    let mut all: Vec<_> = strategies.iter().flat_map(|s| s.symbols()).collect();
+    all.sort();
+    all.dedup();
+    all
 }
 
 impl Allocation {

@@ -3,9 +3,9 @@ use quand_core::{Asset, BarCtx, Error, Indicator, InitCtx, Price, Strategy};
 #[derive(clap::Args)]
 pub struct Args {
     #[arg(long, default_value_t = 10)]
-    fast: usize,
+    pub fast: usize,
     #[arg(long, default_value_t = 30)]
-    slow: usize,
+    pub slow: usize,
 }
 
 pub struct SmaCross {
