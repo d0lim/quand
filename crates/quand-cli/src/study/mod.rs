@@ -11,7 +11,8 @@ use crate::strategies::{Allocation, Params};
 use anyhow::{Context, bail, ensure};
 use chrono::NaiveDate;
 use clap::ValueEnum;
-use log::{Entry, Log};
+pub use log::Entry;
+use log::Log;
 use quand_core::{Config, Costs, Report};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -48,7 +49,7 @@ struct Study {
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
-enum RankBy {
+pub enum RankBy {
     /// Mean return over volatility.
     #[default]
     Sharpe,
@@ -59,11 +60,11 @@ enum RankBy {
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct CostRates {
-    fee: f64,
-    sell_tax: f64,
-    slippage: f64,
-    dividend_tax: f64,
+pub struct CostRates {
+    pub fee: f64,
+    pub sell_tax: f64,
+    pub slippage: f64,
+    pub dividend_tax: f64,
 }
 
 impl From<CostRates> for Costs {
@@ -136,11 +137,11 @@ fn text(params: &Params) -> String {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-struct Metrics {
-    cagr: f64,
-    volatility: f64,
-    max_drawdown: f64,
-    sharpe: f64,
+pub struct Metrics {
+    pub cagr: f64,
+    pub volatility: f64,
+    pub max_drawdown: f64,
+    pub sharpe: f64,
 }
 
 impl Metrics {
@@ -163,7 +164,7 @@ impl Metrics {
     }
 
     /// Higher is better. Never holding anything has no score, which is worst.
-    fn score(&self, by: RankBy) -> f64 {
+    pub fn score(&self, by: RankBy) -> f64 {
         let score = match by {
             RankBy::Sharpe => self.sharpe,
             RankBy::Cagr => self.cagr,
@@ -175,15 +176,15 @@ impl Metrics {
 
 /// One backtest up to the held-out years.
 #[derive(Serialize)]
-struct Outcome {
-    params: Params,
+pub struct Outcome {
+    pub params: Params,
     #[serde(flatten)]
-    total: Metrics,
-    folds: Vec<Metrics>,
-    trades: usize,
-    costs: f64,
+    pub total: Metrics,
+    pub folds: Vec<Metrics>,
+    pub trades: usize,
+    pub costs: f64,
     #[serde(skip)]
-    equity: Vec<(i64, f64)>,
+    pub equity: Vec<(i64, f64)>,
 }
 
 impl Outcome {
@@ -200,11 +201,11 @@ impl Outcome {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-struct Fold {
-    from: NaiveDate,
-    to: NaiveDate,
+pub struct Fold {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
     #[serde(skip)]
-    bars: std::ops::Range<usize>,
+    pub bars: std::ops::Range<usize>,
 }
 
 impl Fold {
@@ -226,19 +227,19 @@ impl Fold {
 /// What following the ranking would have brought: in every fold but the first,
 /// hold the variant that ranked first over everything before it.
 #[derive(Serialize)]
-struct WalkForward {
-    from: NaiveDate,
+pub struct WalkForward {
+    pub from: NaiveDate,
     /// Per fold, from the second on.
-    picks: Vec<Pick>,
-    chosen: Metrics,
-    published: Metrics,
-    benchmark: Metrics,
+    pub picks: Vec<Pick>,
+    pub chosen: Metrics,
+    pub published: Metrics,
+    pub benchmark: Metrics,
 }
 
 #[derive(Serialize)]
-struct Pick {
-    params: Params,
-    cagr: f64,
+pub struct Pick {
+    pub params: Params,
+    pub cagr: f64,
 }
 
 impl WalkForward {
@@ -284,32 +285,32 @@ fn first_max<T>(items: &[T], score: impl Fn(&T) -> f64) -> &T {
 
 /// The contents of `results.json`. Holds no prices, so it may be committed.
 #[derive(Serialize)]
-struct Results {
-    strategy: String,
-    benchmark_name: String,
-    from: NaiveDate,
-    to: NaiveDate,
-    holdout: NaiveDate,
-    rank_by: RankBy,
-    costs: CostRates,
+pub struct Results {
+    pub strategy: String,
+    pub benchmark_name: String,
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub holdout: NaiveDate,
+    pub rank_by: RankBy,
+    pub costs: CostRates,
     /// Different variants tried in this study so far, this run included.
-    tried: usize,
-    folds: Vec<Fold>,
+    pub tried: usize,
+    pub folds: Vec<Fold>,
     /// Best first.
-    variants: Vec<Outcome>,
-    published: Outcome,
-    benchmark: Outcome,
-    walk_forward: Option<WalkForward>,
+    pub variants: Vec<Outcome>,
+    pub published: Outcome,
+    pub benchmark: Outcome,
+    pub walk_forward: Option<WalkForward>,
 }
 
 /// How a variant did after everything was decided.
-struct Holdout {
-    from: NaiveDate,
-    to: NaiveDate,
-    params: Params,
-    chosen: Metrics,
-    published: Metrics,
-    benchmark: Metrics,
+pub struct Holdout {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub params: Params,
+    pub chosen: Metrics,
+    pub published: Metrics,
+    pub benchmark: Metrics,
 }
 
 /// A study with its data, ready to run backtests.
@@ -411,21 +412,44 @@ impl<'a> Lab<'a> {
     }
 }
 
-/// Runs the study in `dir` over the fetched data in `data`. `open` is the rank
-/// of the variant to check on the held-out years.
-pub fn run(dir: &Path, data: &Path, open: Option<usize>) -> anyhow::Result<()> {
+/// Everything there is to show about a study.
+pub struct Session {
+    pub results: Results,
+    /// When and for which variant the held-out years were opened.
+    pub opening: Option<Entry>,
+    /// Only once they were.
+    pub holdout: Option<Holdout>,
+}
+
+/// Runs the study in `dir`, logs what it tried and updates `results.json`.
+fn start<'a>(dir: &Path, data: &'a Path) -> anyhow::Result<(Lab<'a>, Log, Results)> {
     let lab = Lab::new(Study::read(&dir.join("study.toml"))?, data)?;
     let mut log = Log::read(log::path(dir))?;
     let mut results = lab.explore()?;
-    let strategy = lab.study.strategy;
-    let chosen_until = log.chosen_until();
     let tried = results.variants.iter().map(|v| v.params.clone()).collect();
-    log.add(Entry { tried, ..Entry::new(strategy, results.to) })?;
+    log.add(Entry { tried, ..Entry::new(lab.study.strategy, results.to) })?;
     results.tried = log.variants();
     let path = dir.join("results.json");
     let json = serde_json::to_string_pretty(&results)? + "\n";
-    std::fs::write(&path, json).with_context(|| format!("cannot write {}", path.display()))?;
+    if std::fs::read_to_string(&path).ok().as_ref() != Some(&json) {
+        std::fs::write(&path, json).with_context(|| format!("cannot write {}", path.display()))?;
+    }
+    Ok((lab, log, results))
+}
 
+/// Same as `quand study <dir>`, for showing it elsewhere.
+pub fn session(dir: &Path, data: &Path) -> anyhow::Result<Session> {
+    let (lab, log, results) = start(dir, data)?;
+    let opening = log.opening().cloned();
+    let opened = opening.as_ref().filter(|e| e.strategy == results.strategy);
+    let holdout = opened.and_then(|e| e.opened.as_ref()).map(|params| lab.open(params)).transpose()?;
+    Ok(Session { results, opening, holdout })
+}
+
+/// Runs the study in `dir` over the fetched data in `data`. `open` is the rank
+/// of the variant to check on the held-out years.
+pub fn run(dir: &Path, data: &Path, open: Option<usize>) -> anyhow::Result<()> {
+    let (lab, mut log, results) = start(dir, data)?;
     let Some(rank) = open else {
         print::results(&results, dir, log.opening());
         return Ok(());
@@ -445,8 +469,9 @@ pub fn run(dir: &Path, data: &Path, open: Option<usize>) -> anyhow::Result<()> {
     }
     // Written down first, so that seeing the result always leaves a trace.
     let until = Lab::last_day(&lab.comparison);
-    log.add(Entry { opened: Some(params.clone()), ..Entry::new(strategy, until) })?;
-    print::holdout(&lab.open(params)?, &results, chosen_until);
+    log.add(Entry { opened: Some(params.clone()), ..Entry::new(lab.study.strategy, until) })?;
+    let holdout = lab.open(params)?;
+    print::holdout(&holdout, &results, log.chosen_until());
     Ok(())
 }
 
@@ -570,10 +595,14 @@ mod tests {
         run(&dir, &dir, None).unwrap();
         run(&dir, &dir, None).unwrap();
         assert_eq!(log(), 1, "a repeated run is not a new try");
+        let locked = session(&dir, &dir).unwrap();
+        assert!(locked.opening.is_none() && locked.holdout.is_none());
         assert!(run(&dir, &dir, Some(7)).is_err(), "there are 6 variants");
         run(&dir, &dir, Some(2)).unwrap();
         run(&dir, &dir, Some(2)).unwrap();
         assert_eq!(log(), 2);
+        let opened = session(&dir, &dir).unwrap();
+        assert_eq!(opened.holdout.unwrap().params, opened.results.variants[1].params);
         assert!(run(&dir, &dir, Some(1)).unwrap_err().to_string().contains("already used"));
 
         // More values: only the new combinations count.

@@ -5,6 +5,7 @@ use crate::catalog::{Entry, Kind, StrategyId, entry};
 use crate::chart::{self, Chart, Mode, Period, percent, swatch, thousands};
 use crate::colors::{Class, Palette};
 use crate::plot;
+use crate::research_view::Research;
 use chrono::{Datelike, Months, NaiveDate};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::clipboard::Clipboard;
@@ -77,6 +78,16 @@ impl Panel {
         [(Panel::About, "설명"), (Panel::Code, "코드"), (Panel::Trades, "매매 내역")];
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Gallery,
+    Research,
+}
+
+impl Page {
+    const ALL: [(Page, &str); 2] = [(Page::Gallery, "갤러리"), (Page::Research, "연구")];
+}
+
 struct Detail {
     id: StrategyId,
     panel: Panel,
@@ -99,7 +110,10 @@ pub struct Quand {
     period: Entity<DatePickerState>,
     kind: Option<Kind>,
     sort: Sort,
+    page: Page,
+    /// Within the gallery.
     detail: Option<Detail>,
+    research: Entity<Research>,
     focus: FocusHandle,
     /// Replacing it drops, and so cancels, the previous one.
     work: Task<()>,
@@ -107,7 +121,7 @@ pub struct Quand {
 }
 
 impl Quand {
-    pub fn new(dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(dir: PathBuf, studies: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // The README's example costs. Zero costs would flatter frequent traders.
         let costs = Costs { fee: 0.001, dividend_tax: 0.15, ..Costs::default() };
         let mut rate = |value: f64, step: f64| {
@@ -141,6 +155,13 @@ impl Quand {
         subscriptions.push(cx.observe_window_appearance(window, |_, window, cx| {
             gpui_kit::component::Theme::sync_system_appearance(Some(window), cx);
         }));
+        // Coming back from the editor shows what was changed there.
+        subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.page == Page::Research {
+                this.research.update(cx, |research, cx| research.refresh(cx));
+            }
+        }));
+        let research = cx.new(|_| Research::new(studies, dir.clone()));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut this = Quand {
@@ -154,7 +175,9 @@ impl Quand {
             period,
             kind: None,
             sort: Sort::Listed,
+            page: Page::Gallery,
             detail: None,
+            research,
             focus,
             work: Task::ready(()),
             _subscriptions: subscriptions,
@@ -241,6 +264,14 @@ impl Quand {
         cx.notify();
     }
 
+    pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        if page == Page::Research {
+            self.research.update(cx, |research, cx| research.refresh(cx));
+        }
+        cx.notify();
+    }
+
     fn back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
         self.detail = None;
         self.focus.focus(window, cx);
@@ -259,6 +290,7 @@ impl Quand {
                 && let Some(dir) = paths.pop()
             {
                 let _ = this.update(cx, |this, cx| {
+                    this.research.update(cx, |research, _| research.set_data(dir.clone()));
                     this.dir = dir;
                     this.load(cx);
                 });
@@ -280,7 +312,14 @@ impl Quand {
             )
         };
         let title = match &self.detail {
-            None => h_flex().child(div().font_semibold().child("quand")),
+            None => h_flex().gap_5().child(div().font_semibold().child("quand")).child(
+                TabBar::new("page")
+                    .segmented()
+                    .small()
+                    .selected_index(Page::ALL.iter().position(|p| p.0 == self.page).unwrap_or(0))
+                    .children(Page::ALL.map(|p| Tab::new().label(p.1)))
+                    .on_click(cx.listener(|this, i: &usize, _, cx| this.go(Page::ALL[*i].0, cx))),
+            ),
             Some(_) => h_flex().child(
                 Button::new("back")
                     .ghost()
@@ -291,14 +330,16 @@ impl Quand {
                     .on_click(cx.listener(|this, _, window, cx| this.back(&Back, window, cx))),
             ),
         };
-        TitleBar::new().h(px(44.0)).child(title).child(
+        // Studies have their own costs, in their file.
+        let costs = (self.page == Page::Gallery).then(|| {
             h_flex()
                 .gap_5()
                 .pr_3()
                 .text_size(px(12.0))
                 .child(rate("수수료", &self.fee))
-                .child(rate("배당세", &self.dividend_tax)),
-        )
+                .child(rate("배당세", &self.dividend_tax))
+        });
+        TitleBar::new().h(px(44.0)).child(title).children(costs)
     }
 
     // ---- Gallery
@@ -721,6 +762,7 @@ impl Quand {
 impl Render for Quand {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.detail {
+            _ if self.page == Page::Research => self.research.clone().into_any_element(),
             None => self.gallery(window, cx).into_any_element(),
             Some(detail) => self.detail(detail, cx).into_any_element(),
         };

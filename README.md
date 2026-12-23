@@ -9,6 +9,7 @@ Rust 백테스트 엔진. 전략도 Rust로 작성한다. 투자 권유가 아�
 ```sh
 cargo run --release -j4 -p quand-desktop                       # 이 저장소의 data/를 읽는다
 cargo run --release -j4 -p quand-desktop -- --data <폴더>      # us/가 들어 있는 다른 폴더
+cargo run --release -j4 -p quand-desktop -- --research <폴더>  # 연구가 들어 있는 다른 폴더
 ```
 
 ETF 데이터가 없으면 가짜 데이터를 쓰는 `sma-cross`만 결과가 나온다. 먼저 아래 `fetch`로 받는다. 비용은 오른쪽 위에서 바꾸며, 처음 값은 수수료 0.1%와 배당세 15%다.
@@ -87,6 +88,8 @@ cargo run --release -- study research/adm-lookbacks --open-holdout 5
 | `vaa-aggressive` | `max_falling` (0), `offensive_count` (1) |
 | `adm` | `lookbacks` ([1, 3, 6]), `bond_lookback` (1) |
 | `dga` | `min_dividend_yield` (1.6), `max_inversion` (0.5), `tips_average_months` (12), `defensive_average_months` (6), `lookbacks` ([1, 3, 6, 9, 12]) |
+
+앱의 **연구** 화면은 `research/`의 연구를 같은 방식으로 실행해 후보별 곡선, 파라미터별 히트맵, 구간별 순위로 보여 준다. `study.toml`을 고치고 앱으로 돌아오면 다시 계산한다. 시도 횟수도 똑같이 쌓이고, 숨긴 기간은 명령으로만 열 수 있다.
 
 갤러리와 `allocate`는 숨긴 기간까지 보여 준다. 거기서 본 결과로 후보를 고르면 숨긴 의미가 없다.
 
