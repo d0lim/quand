@@ -16,6 +16,7 @@ clap = { version = "4", features = ["derive"] }
 gpui-kit = { version = "1.1", features = ["tree-sitter-rust"] }
 # The date type of the date picker.
 jiff = "1"
+serde_json = "1"
 
 [dev-dependencies]
 gpui-kit = { version = "1.1", features = ["test-support"] }

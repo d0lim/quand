@@ -10,10 +10,13 @@ struct Args {
     /// Folder with synthetic-daily.csv and the us/ folder written by `quand fetch`
     #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"))]
     data: PathBuf,
+    /// Folder with parameter studies, one folder each
+    #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../../research"))]
+    research: PathBuf,
 }
 
 fn main() {
-    let Args { data } = Args::parse();
+    let Args { data, research } = Args::parse();
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         gpui_kit::component::set_locale("ko");
@@ -34,7 +37,7 @@ fn main() {
             window_min_size: Some(size(px(1080.0), px(680.0))),
             ..TitleBar::window_options()
         };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Quand::new(data, window, cx)))
+        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Quand::new(data, research, window, cx)))
             .detach_and_log_err(cx);
         cx.activate(true);
     });

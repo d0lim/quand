@@ -5784,6 +5784,7 @@ dependencies = [
  "jiff 1.1.1",
  "quand-cli",
  "quand-core",
+ "serde_json",
 ]
 
 [[package]]

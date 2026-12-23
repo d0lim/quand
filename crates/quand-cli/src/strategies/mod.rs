@@ -16,6 +16,7 @@ use clap::{Subcommand, ValueEnum};
 use monthly::{Monthly, Rule};
 use quand_core::Strategy;
 use serde::{Serialize, de::DeserializeOwned};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 #[derive(Subcommand)]
@@ -65,7 +66,9 @@ fn rule<R: Rule + DeserializeOwned>(params: &Params) -> anyhow::Result<R> {
 
 fn all_params<R: Rule + DeserializeOwned + Serialize>(params: &Params) -> anyhow::Result<Params> {
     match serde_json::to_value(rule::<R>(params)?)? {
-        serde_json::Value::Object(all) => Ok(all),
+        // In name order whatever serde_json was built with: the app turns on
+        // its `preserve_order`, and both write the same files.
+        serde_json::Value::Object(all) => Ok(BTreeMap::from_iter(all).into_iter().collect()),
         other => anyhow::bail!("parameters are not a table: {other}"),
     }
 }

@@ -3,7 +3,7 @@
 use crate::backtest::{Block, Run};
 use crate::colors::{Class, Palette};
 use crate::plot::{self, Scale, Viewport};
-use chrono::Months;
+use chrono::{Months, NaiveDate};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use quand_core::Asset;
@@ -12,8 +12,8 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-const AXIS_WIDTH: f32 = 64.0;
-const DATE_AXIS_HEIGHT: f32 = 24.0;
+pub(crate) const AXIS_WIDTH: f32 = 64.0;
+pub(crate) const DATE_AXIS_HEIGHT: f32 = 24.0;
 const LABEL: Pixels = px(11.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -309,29 +309,7 @@ impl Chart {
 
     fn date_axis(&self) -> impl IntoElement {
         let run = self.run.clone();
-        self.canvas(move |p, window, cx| {
-            let max = (p.area.size.width.as_f32() / 72.0) as usize;
-            let y = p.area.top() + px(5.0);
-            for (i, label) in plot::date_ticks(run.dates(), p.view.bars(), max) {
-                let line = shape(label, p.colors.muted, window);
-                let x = p.x(i as f64) - line.width() / 2.0;
-                if x >= p.area.left() && x + line.width() <= p.area.right() {
-                    let _ = line.paint(point(x, y), px(14.0), TextAlign::Left, None, window, cx);
-                }
-            }
-            if let Some(i) = p.hovered {
-                let line = shape(run.dates()[i].format("%Y.%m.%d").to_string(), p.colors.background, window);
-                let half = line.width() / 2.0 + px(6.0);
-                let center = p
-                    .x(i as f64)
-                    .clamp(p.area.left() + half, (p.area.right() - half).max(p.area.left() + half));
-                let pill =
-                    Bounds::new(point(center - half, p.area.top() + px(3.0)), size(half * 2.0, px(18.0)));
-                window.paint_quad(fill(pill, p.colors.ink).corner_radii(px(4.0)));
-                let at = point(center - line.width() / 2.0, y);
-                let _ = line.paint(at, px(14.0), TextAlign::Left, None, window, cx);
-            }
-        })
+        self.canvas(move |p, window, cx| p.dates(run.dates(), window, cx))
     }
 
     /// The line above a plot: what it shows, and the values at the mouse or,
@@ -486,22 +464,22 @@ fn pane(share: f32, plot: impl IntoElement) -> Div {
 }
 
 /// What a plot needs to put bars and values on the screen.
-struct Painter {
+pub(crate) struct Painter {
     /// Axis labels excluded.
-    area: Bounds<Pixels>,
-    view: Viewport,
-    colors: Palette,
-    hovered: Option<usize>,
-    mouse: Option<Point<Pixels>>,
+    pub area: Bounds<Pixels>,
+    pub view: Viewport,
+    pub colors: Palette,
+    pub hovered: Option<usize>,
+    pub mouse: Option<Point<Pixels>>,
 }
 
 impl Painter {
     /// Middle of bar `i`; subtract a half for its left edge.
-    fn x(&self, i: f64) -> Pixels {
+    pub fn x(&self, i: f64) -> Pixels {
         self.area.left() + self.area.size.width * self.view.x(i) as f32
     }
 
-    fn y(&self, scale: &Scale, value: f64) -> Pixels {
+    pub fn y(&self, scale: &Scale, value: f64) -> Pixels {
         self.area.top() + self.area.size.height * scale.y(value) as f32
     }
 
@@ -525,7 +503,7 @@ impl Painter {
         window.with_content_mask(Some(ContentMask { bounds: self.area }), f);
     }
 
-    fn axis(&self, scale: &Scale, label: impl Fn(f64) -> String, window: &mut Window, cx: &mut App) {
+    pub fn axis(&self, scale: &Scale, label: impl Fn(f64) -> String, window: &mut Window, cx: &mut App) {
         let count = (self.area.size.height.as_f32() / 44.0).clamp(2.0, 8.0) as usize;
         for v in scale.ticks(count) {
             let y = self.y(scale, v);
@@ -537,7 +515,7 @@ impl Painter {
         }
     }
 
-    fn line(&self, points: &[(usize, f64)], scale: &Scale, width: f32, color: Hsla, window: &mut Window) {
+    pub fn line(&self, points: &[(usize, f64)], scale: &Scale, width: f32, color: Hsla, window: &mut Window) {
         let mut path = PathBuilder::stroke(px(width));
         for (n, &(i, v)) in points.iter().enumerate() {
             let at = point(self.x(i as f64), self.y(scale, v));
@@ -567,7 +545,31 @@ impl Painter {
         }
     }
 
-    fn crosshair(&self, window: &mut Window) {
+    /// The date axis, in an area of its own below the plots.
+    pub fn dates(&self, dates: &[NaiveDate], window: &mut Window, cx: &mut App) {
+        let max = (self.area.size.width.as_f32() / 72.0) as usize;
+        let y = self.area.top() + px(5.0);
+        for (i, label) in plot::date_ticks(dates, self.view.bars(), max) {
+            let line = shape(label, self.colors.muted, window);
+            let x = self.x(i as f64) - line.width() / 2.0;
+            if x >= self.area.left() && x + line.width() <= self.area.right() {
+                let _ = line.paint(point(x, y), px(14.0), TextAlign::Left, None, window, cx);
+            }
+        }
+        if let Some(i) = self.hovered {
+            let line = shape(dates[i].format("%Y.%m.%d").to_string(), self.colors.background, window);
+            let half = line.width() / 2.0 + px(6.0);
+            let (left, right) = (self.area.left() + half, self.area.right() - half);
+            let center = self.x(i as f64).clamp(left, right.max(left));
+            let pill =
+                Bounds::new(point(center - half, self.area.top() + px(3.0)), size(half * 2.0, px(18.0)));
+            window.paint_quad(fill(pill, self.colors.ink).corner_radii(px(4.0)));
+            let at = point(center - line.width() / 2.0, y);
+            let _ = line.paint(at, px(14.0), TextAlign::Left, None, window, cx);
+        }
+    }
+
+    pub fn crosshair(&self, window: &mut Window) {
         if let Some(i) = self.hovered {
             let at = point(self.x(i as f64) - px(0.5), self.area.top());
             let line = Bounds::new(at, size(px(1.0), self.area.size.height));
@@ -576,7 +578,13 @@ impl Painter {
     }
 
     /// A horizontal line at the mouse with its value on the axis.
-    fn mouse_value(&self, scale: &Scale, label: impl Fn(f64) -> String, window: &mut Window, cx: &mut App) {
+    pub fn mouse_value(
+        &self,
+        scale: &Scale,
+        label: impl Fn(f64) -> String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let Some(mouse) = self.mouse.filter(|m| self.area.contains(m)) else { return };
         let line = Bounds::new(point(self.area.left(), mouse.y), size(self.area.size.width, px(1.0)));
         window.paint_quad(fill(line, self.colors.muted.opacity(0.6)));
@@ -618,7 +626,7 @@ fn paint_triangle(tip: Point<Pixels>, half: f32, up: bool, color: Hsla, window: 
 }
 
 /// Black or white, whichever contrasts more.
-fn readable_on(color: Hsla) -> Hsla {
+pub(crate) fn readable_on(color: Hsla) -> Hsla {
     let c = Rgba::from(color);
     let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
     let luminance = 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
@@ -714,11 +722,11 @@ fn shape(text: impl Into<SharedString>, color: Hsla, window: &mut Window) -> Sha
     window.text_system().shape_line(text, LABEL, &[run], None)
 }
 
-fn keyed(key: impl IntoElement, text: String, colors: &Palette) -> Div {
+pub(crate) fn keyed(key: impl IntoElement, text: String, colors: &Palette) -> Div {
     h_flex().gap_1p5().flex_none().child(key).child(div().text_color(colors.ink).child(text))
 }
 
-fn line_key(color: Hsla) -> Div {
+pub(crate) fn line_key(color: Hsla) -> Div {
     div().w(px(12.0)).h(px(2.0)).rounded_full().bg(color)
 }
 
